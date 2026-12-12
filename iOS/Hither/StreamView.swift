@@ -11,10 +11,13 @@ import UIKit
 ///   While a selection's menu shows, touch and hold (then drag) moves that selection's end to the finger, as a Shift-drag
 ///   does on a Mac, in place of iPadOS's handles; a tap first starts over.
 ///   A Desktop also zooms and moves here: pinch, or drag with two fingers. That changes nothing on the Mac.
-/// A mouse or trackpad on an iPad points, clicks (secondary click = right click), drags and scrolls like one on a Mac.
+/// A mouse or trackpad on an iPad points, clicks (secondary click = right click), drags and scrolls like one on a Mac:
+/// a trackpad's scroll glides on after the fingers lift (iPadOS leaves that to the app), a wheel's notches don't.
 /// Typing goes to the Mac as text, through an invisible text view iOS can write into and revise (dictation from the
 /// keyboard's mic key; see TypingBuffer); the keys on the keyboard (KeyBar) send esc, tab, arrows and modifiers as Mac keys.
-/// A hardware keyboard sends Mac keys, modifiers and shortcuts included (those the iPad keeps for itself excepted).
+/// A hardware keyboard sends Mac keys, modifiers and shortcuts included. Those the iPad keeps for itself never get
+///   here, so ⌥ stands in for ⌘ on them: ⌥⇥ is the Mac's ⌘⇥ (on a window, whose picture wouldn't show the app
+///   switched to, the next session open here), ⌥Space its ⌘Space, ⌥H its ⌘H (Keymap.standsIn).
 ///   On a Desktop, three fingers swiped left or right go to the Mac's next desktop (Space) that way, up to Mission
 ///   Control and down to the app's windows, as on a Mac's trackpad (by the Mac's own ⌃ arrow shortcuts).
 /// While a docked on-screen keyboard is up, the picture moves up just enough to keep the spot you last touched in view
@@ -31,6 +34,8 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
     var onZoom: () -> Void = {}
     /// The on-screen keyboard went away: whoever takes hardware keys when it isn't up should have them again.
     var onResign: () -> Void = {}
+    /// ⌥⇥ on a hardware keyboard, on a window: the next session open here should show.
+    var onNextSession: () -> Void = {}
     /// A session is open with the Mac. Without one nothing new is pressed (it would never reach the Mac, and its key
     /// up or repeats would go to the next session), and going without one forgets what was held: that session is gone.
     var live = false { didSet { if !live { forgetInput() } } }
@@ -72,7 +77,8 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
     private let tap = UITapGestureRecognizer(), rightTap = UITapGestureRecognizer()
     private let drag = UIPanGestureRecognizer(), hold = UILongPressGestureRecognizer()
     private let pinch = UIPinchGestureRecognizer(), twoFingers = UIPanGestureRecognizer()
-    private let wheel = UIPanGestureRecognizer(), hover = UIHoverGestureRecognizer()
+    private let trackpad = UIPanGestureRecognizer(), wheel = UIPanGestureRecognizer()   // their scrolls, no touches
+    private let hover = UIHoverGestureRecognizer()
     private var anchor: (spot: CGPoint, zoom: CGFloat)?   // a pinch or two-finger move: what stays under the fingers
     private let threeFingers = UIPanGestureRecognizer()   // a Desktop: the Mac's desktops (Spaces), Mission Control
     private var swiped = false                            // that swipe did its one thing already
@@ -81,6 +87,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
     private var heldKeys: Set<Int> = []
     private var heldModifiers: Set<Int> = []
     private var capsLock = false
+    private var standingIn = false                        // ⌥ held on a hardware keyboard is ⌘ held at the Mac
     private var repeatTimer: Timer?
     private var pointer: (button: Int, at: CGPoint)?      // a mouse or trackpad button held
     private var holding: CGPoint?                         // touch and hold, then drag
@@ -131,11 +138,15 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         pinch.isEnabled = false
         twoFingers.isEnabled = false
         threeFingers.isEnabled = false
-        wheel.addTarget(self, action: #selector(dragged(_:)))
-        wheel.allowedScrollTypesMask = .all   // trackpad and mouse wheel scrolls, no touches
-        wheel.allowedTouchTypes = []
+        // a trackpad's (or Magic Mouse's) scroll, and a wheel's notches: apart, as only the first glides on
+        trackpad.allowedScrollTypesMask = .continuous
+        wheel.allowedScrollTypesMask = .discrete
+        for g in [trackpad, wheel] {
+            g.addTarget(self, action: #selector(dragged(_:)))
+            g.allowedTouchTypes = []
+        }
         hover.addTarget(self, action: #selector(hovered(_:)))
-        [tap, rightTap, drag, hold, pinch, twoFingers, threeFingers, wheel, hover].forEach(addGestureRecognizer)
+        [tap, rightTap, drag, hold, pinch, twoFingers, threeFingers, trackpad, wheel, hover].forEach(addGestureRecognizer)
         addInteraction(editMenu)
 
         // the keys ride on the keyboard, floating or docked (KeyBar), by the guide that follows either
@@ -432,8 +443,10 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         click(g.location(in: self), button: 1, count: 1)
     }
 
-    /// A finger (or, from `wheel`, a trackpad or mouse wheel) scrolls what's under it. A finger's flick glides on
-    /// afterwards (`glide`); a trackpad or mouse makes its own momentum, so nothing is added to theirs.
+    /// A finger (or, from `trackpad` and `wheel`, a trackpad or mouse wheel) scrolls what's under it. A flick glides
+    /// on afterwards (`glide`), a finger's and a trackpad's alike: iPadOS gives a trackpad's scroll no momentum of
+    /// its own here, it ends as the fingers lift. A wheel's notches just stop, and so does a scroll with a modifier
+    /// held (⌘ or ⌃ and a scroll zooms: not something to coast).
     @objc private func dragged(_ g: UIPanGestureRecognizer) {
         guard remoteSize.width > 0, shown.width > 0 else { return }
         if g === drag, g.state == .began || g.state == .changed, anchor != nil { return }   // zooming
@@ -450,7 +463,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         // from before a disconnect, a switch or letting go of input: not for this session, and no glide from it
         guard scrolling === g else { return }
         var m = Msg("scroll")
-        m.x = scrollAt.x; m.y = scrollAt.y; m.dx = t.x / s; m.dy = t.y / s; m.f = g === wheel ? modifierFlags(g.modifierFlags) : 0; m.b = 0
+        m.x = scrollAt.x; m.y = scrollAt.y; m.dx = t.x / s; m.dy = t.y / s; m.f = g === drag ? 0 : modifierFlags(g.modifierFlags); m.b = 0
         switch g.state {   // CGScrollPhase
         case .began: m.p = 1
         case .ended: m.p = 4
@@ -461,7 +474,8 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         send(m)
         guard g.state != .began, g.state != .changed else { return }
         scrolling = nil
-        if g === drag, g.state == .ended, anchor == nil, live { flick(g.velocity(in: self), scale: s) }
+        let glides = g === drag ? anchor == nil : g === trackpad && m.f == 0
+        if glides, g.state == .ended, live { flick(g.velocity(in: self), scale: s) }
     }
 
     /// The scroll under way ends here, cancelled (`sending`, while there's a session to tell); whatever that
@@ -627,7 +641,8 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
 
     /// UIKeyModifierFlags use the same bits as CGEventFlags; only the ones a click or scroll carries.
     private func modifierFlags(_ f: UIKeyModifierFlags) -> UInt64 {
-        UInt64(f.intersection([.shift, .control, .alternate, .command, .alphaShift]).rawValue)
+        let held = UInt64(f.intersection([.shift, .control, .alternate, .command, .alphaShift]).rawValue)
+        return standingIn && f.contains(.alternate) ? Keymap.standingIn(held) : held   // ⌥ standing in for ⌘
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
@@ -912,9 +927,33 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
 
     // MARK: hardware keyboard
 
-    /// The modifiers held on the hardware keyboard (and caps lock), as the host posts them.
+    /// The modifiers held on the hardware keyboard (and caps lock), as the host posts them: with ⌘ for ⌥ while that
+    /// stands in for it.
     private var hardwareFlags: UInt64 {
-        heldModifiers.reduce(capsLock ? Keymap.capsLock : 0) { $0 | (Keymap.modifierFlag($1) ?? 0) }
+        let f = heldModifiers.reduce(capsLock ? Keymap.capsLock : 0) { $0 | (Keymap.modifierFlag($1) ?? 0) }
+        return standingIn ? Keymap.standingIn(f) : f
+    }
+
+    /// The modifier keys held down at the Mac for the hardware keyboard's: ⌘ for its ⌥ keys while that stands in.
+    private var heldAtMac: [Int] {
+        guard standingIn else { return heldModifiers.sorted() }
+        return heldModifiers.filter { Keymap.modifierFlag($0) != Keymap.option }.sorted() + [Keymap.leftCommand]
+    }
+
+    /// ⌥ starts standing in for ⌘ (a key iPadOS keeps with ⌘ went down with it, Keymap.standsIn): at the Mac the ⌥
+    /// keys held are let go of and ⌘ pressed, before that key goes. Or it stops (the last ⌥ was let go of): ⌘ is too.
+    private func standIn(_ on: Bool) {
+        guard on != standingIn, live || !on else { return }
+        if on {
+            let options = heldModifiers.filter { Keymap.modifierFlag($0) == Keymap.option }.sorted()
+            for (i, code) in options.enumerated() {   // the first of two let go of leaves ⌥ held
+                var m = Msg("flags"); m.k = code; m.f = i < options.count - 1 ? hardwareFlags : hardwareFlags & ~Keymap.option
+                send(m)
+            }
+        }
+        standingIn = on
+        var m = Msg("flags"); m.k = Keymap.leftCommand; m.f = hardwareFlags
+        send(m)
     }
 
     /// Keys from a hardware keyboard, as Mac keys. Returns whether they went to the Mac (keys a Mac keyboard doesn't
@@ -933,9 +972,20 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
                 if flag != Keymap.capsLock {
                     if !down { heldModifiers.remove(code) } else if live { heldModifiers.insert(code) } else { continue }
                 }
+                if standingIn, flag == Keymap.option {   // the Mac has ⌘ for it, until the last ⌥ is let go of
+                    if !down, !heldModifiers.contains(where: { Keymap.modifierFlag($0) == flag }) { standIn(false) }
+                    continue
+                }
                 var m = Msg("flags"); m.k = code; m.f = hardwareFlags
                 send(m)
             } else if down {
+                if !standingIn, !heldKeys.contains(code), Keymap.standsIn(code, flags: hardwareFlags | modifierFlags(key.modifierFlags)) {
+                    if code == Keymap.tab, !zoomable {   // a window: its picture wouldn't show the Mac's app switcher
+                        if live { onNextSession() }
+                        continue
+                    }
+                    standIn(true)
+                }
                 resetTyping()
                 hideEditMenu()
                 keyDown(code, repeating: heldKeys.contains(code), held: modifierFlags(key.modifierFlags))
@@ -961,7 +1011,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         resetTyping()
         hideEditMenu()
         let opening = !switcher.isOpen
-        switcher.next(held: heldModifiers.sorted(), capsLock: capsLock).forEach(send)
+        switcher.next(held: heldAtMac, capsLock: capsLock).forEach(send)
         switcherTimer?.invalidate()
         switcherTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in self?.closeSwitcher() }
         if opening { onSwitcher(true) }
@@ -983,7 +1033,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         guard live else { return false }
         stopGlide()
         resetTyping()
-        Keymap.shortcut(key, modifiers: modifiers, held: heldModifiers.sorted(), capsLock: capsLock).forEach(send)
+        Keymap.shortcut(key, modifiers: modifiers, held: heldAtMac, capsLock: capsLock).forEach(send)
         return true
     }
 
@@ -1040,11 +1090,12 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
             send(u)
         }
         heldKeys = []
-        for code in heldModifiers {
+        for code in heldAtMac {
             var m = Msg("flags"); m.k = code; m.f = 0
             send(m)
         }
         heldModifiers = []
+        standingIn = false
         if let held = pointer { pointer = nil; mouse(2, held.at, button: held.button) }
         if let p = holding { holding = nil; mouse(2, p) }
         dropPad()
@@ -1060,6 +1111,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         repeatTimer?.invalidate(); repeatTimer = nil
         heldKeys = []
         heldModifiers = []
+        standingIn = false
         pointer = nil
         holding = nil
         dropPad(sending: false)

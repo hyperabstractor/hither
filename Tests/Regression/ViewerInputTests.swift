@@ -24,6 +24,17 @@ func testKeymap() throws {
     try expectEqual(Keymap.implicitFlags(0x75), Keymap.function)                         // forward delete
     try expectEqual(Keymap.implicitFlags(0x4C), Keymap.numericPad)                       // keypad enter
     try expectEqual(Keymap.implicitFlags(0x00), 0)
+    // ⌥ stands in for ⌘ on the keys iPadOS keeps with ⌘ (Tab, Space, H), with or without ⇧, and on nothing else
+    let o = Keymap.option, c = Keymap.command
+    for key in [Keymap.tab, Keymap.space, Keymap.h] {
+        try expectTrue(Keymap.standsIn(key, flags: o))
+        try expectTrue(Keymap.standsIn(key, flags: o | Keymap.shift | Keymap.capsLock))
+        try expectTrue(!Keymap.standsIn(key, flags: 0) && !Keymap.standsIn(key, flags: Keymap.shift))
+        try expectTrue(!Keymap.standsIn(key, flags: o | c) && !Keymap.standsIn(key, flags: o | Keymap.control))
+    }
+    try expectTrue(!Keymap.standsIn(0x00, flags: o) && !Keymap.standsIn(0x7B, flags: o))   // ⌥A, ⌥←: the Mac's own
+    try expectEqual(Keymap.standingIn(o | Keymap.shift), c | Keymap.shift)
+    try expectEqual(Keymap.standingIn(Keymap.capsLock), c | Keymap.capsLock)   // ⌘ is held there whatever is held here
 }
 
 /// Zooming a Desktop around a point keeps what's under it in place, and clicks land where they look like they land.

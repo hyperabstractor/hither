@@ -108,6 +108,7 @@ final class StreamController: UIViewController, UIDocumentPickerDelegate {
         window.attached = self
         view.addSubview(v)
         v.onResign = { [weak self] in self?.takeKeys() }
+        v.onNextSession = { [weak self] in self?.sessions.showNext() }   // ⌥⇥ on a window (StreamView)
         v.onKeysMoved = { [weak self] in   // the keys came, went or moved with a floating keyboard
             guard let self, dragFrom == nil else { return }
             UIView.animate(withDuration: 0.2) { self.placeControls() }

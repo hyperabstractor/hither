@@ -112,10 +112,13 @@ when you leave.
 - **Adjust a selection:** while its menu shows, touch and hold again, anywhere, and drag: the selection's end moves
   to your finger and follows it (a Shift-drag on the Mac), the end it started from stays. Tap once first to start
   a new selection instead.
-- **Mouse and trackpad** on an iPad: point, click, secondary-click, drag and scroll as on a Mac.
+- **Mouse and trackpad** on an iPad: point, click, secondary-click, drag and scroll as on a Mac. A trackpad's
+  scroll glides on after the fingers lift.
 - **Typing:** the keyboard button types into the window. The bar above the keyboard has esc, tab, arrows and
   ⌃ ⌥ ⌘ ⇧, which apply to the next key or tap (⌘ then S saves). A hardware keyboard sends Mac keys, shortcuts
-  included, except the ones iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe shortcuts). The keyboard's mic key
+  included, except the ones iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe shortcuts). For those, ⌥ stands in
+  for ⌘: ⌥Tab is the Mac's ⌘Tab on a Desktop (hold ⌥ and press Tab again for the next app; on a window it shows
+  the next session open on the iPad), ⌥Space its ⌘Space and ⌥H its ⌘H. The keyboard's mic key
   dictates into the window; as dictation revises its words, so does the Mac's text, back to the last tap or key
   that moved the cursor.
 - **Desktop:** pinch or drag with two fingers to zoom and move around (or Fit, Actual Size, Zoom In and Out in the

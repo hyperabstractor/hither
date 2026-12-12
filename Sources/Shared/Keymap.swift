@@ -8,7 +8,20 @@ public enum Keymap {
     public static let option: UInt64 = 1 << 19, command: UInt64 = 1 << 20, numericPad: UInt64 = 1 << 21, function: UInt64 = 1 << 23
 
     /// Mac key codes for the shortcuts sent on their own.
-    public static let leftCommand = 0x37, leftControl = 0x3B, tab = 0x30
+    public static let leftCommand = 0x37, leftControl = 0x3B, tab = 0x30, space = 0x31, h = 0x04
+
+    /// ⌘⇥, ⌘Space and ⌘H from a hardware keyboard never reach an app on an iPad: iPadOS keeps them (its app switcher,
+    /// its search, its Home Screen), and has no way for an app to ask for them. So ⌥ stands in for ⌘ on those keys:
+    /// this is whether `key`, going down with `flags` held, is one of them (⌥ with or without ⇧; not with ⌘ or ⌃,
+    /// which make it something else). From then until ⌥ is let go the Mac has ⌘ held instead (`standingIn`), as it
+    /// would from its own keyboard: its app switcher stays up, Tab, ⇧Tab and the arrows move in it, Q quits.
+    /// The Mac's own ⌥⇥, ⌥Space (a no-break space) and ⌥H (˙) are what that costs.
+    public static func standsIn(_ key: Int, flags: UInt64) -> Bool {
+        [tab, space, h].contains(key) && flags & (command | control | option) == option
+    }
+
+    /// `flags` as the Mac has them while ⌥ stands in for ⌘: ⌘ held, ⌥ not.
+    public static func standingIn(_ flags: UInt64) -> UInt64 { flags & ~option | command }
 
     /// Three fingers swiped by `t` across a Desktop, as on a Mac's trackpad: the arrow key that does the same with ⌃,
     /// by the Mac's own Mission Control shortcuts. Left and right go to the desktop (Space) on that side of this one,
