@@ -216,6 +216,10 @@ struct HomeView: View {
                     Label("Keep Screen Dark", systemImage: "moon")
                     Text("Its monitors show black while you use it; it locks 2 minutes after you stop")
                 }
+                Toggle(isOn: Binding(get: { macs.awake[mac.id] ?? true }, set: { macs.setAwake($0, on: mac) })) {
+                    Label("Keep Awake While Connected", systemImage: "sun.max")
+                    Text("Its display doesn't turn off, and so doesn't lock, while you use it")
+                }
                 Button("Lock \(mac.name)…", systemImage: "lock") { locking = MacRef(mac: mac) }
             }
             Section {

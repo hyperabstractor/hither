@@ -33,6 +33,7 @@ final class Macs: ObservableObject {
     @Published var apps: [String: [Item]] = [:]
     @Published var state: [String: String] = [:]     // why a Mac has no list: "Connecting…", "Can't reach mini"
     @Published var dark: [String: Bool] = [:]        // Keep Screen Dark is on there (from its "windows" replies)
+    @Published var awake: [String: Bool] = [:]       // …and Keep Awake While Connected (on unless turned off)
     @Published var codec: [String: String] = [:]     // its video codec: "h264", "hevc", "hevc422"
     @Published var prompt: CodePrompt?
     @Published var problem: String?      // pairing failed
@@ -171,6 +172,7 @@ final class Macs: ObservableObject {
                 let items = keepIcons(m.items ?? [])
                 windows[mac.id] = items
                 dark[mac.id] = m.dark ?? false
+                awake[mac.id] = m.awake ?? true
                 let c = m.codec ?? "h264"
                 if codec[mac.id] != c {
                     codec[mac.id] = c
@@ -218,6 +220,7 @@ final class Macs: ObservableObject {
         apps[mac.id] = nil
         state[mac.id] = nil
         dark[mac.id] = nil
+        awake[mac.id] = nil
         codec[mac.id] = nil
         reached[mac.id] = nil
         listWaiters.removeValue(forKey: mac.id)?.forEach { $0([]) }
@@ -286,6 +289,14 @@ final class Macs: ObservableObject {
         guard let w = wires[mac.id] else { return flash("Not connected to \(mac.name)") }
         dark[mac.id] = on
         var m = Msg("dark"); m.dark = on
+        w.send(m)
+    }
+
+    /// Keep Awake While Connected: its display doesn't turn off (and so lock) while it's used from another device.
+    func setAwake(_ on: Bool, on mac: Peer) {
+        guard let w = wires[mac.id] else { return flash("Not connected to \(mac.name)") }
+        awake[mac.id] = on
+        var m = Msg("awake"); m.awake = on
         w.send(m)
     }
 

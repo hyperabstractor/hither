@@ -1083,6 +1083,7 @@ final class Remote {
     var state = "connecting…"
     var codec = "h264"   // the host's current video codec (from its "windows" replies)
     var dark = false     // Keep Screen Dark is on over there (from its "windows" replies)
+    var awake = true     // …and Keep Awake While Connected
     var relay: NWListener?, videoRelay: NWListener?
     let relayHost = OSAllocatedUnfairLock<NWEndpoint.Host?>(initialState: nil)   // where the byte pipe last reached the host
     var gone = false   // unpaired
@@ -1137,7 +1138,7 @@ final class Remote {
                 onMain { [weak self] in
                     guard let self, !gone else { return }
                     switch m.t {
-                    case "windows": Reach.worked(host, for: peer); codec = m.codec ?? "h264"; dark = m.dark ?? false; update(m.items ?? [])
+                    case "windows": Reach.worked(host, for: peer); codec = m.codec ?? "h264"; dark = m.dark ?? false; awake = m.awake ?? true; update(m.items ?? [])
                     case "apps": launcher.makeProxies(m.items ?? [], on: self)
                     case "appeared": launcher.appeared(m.items ?? [], on: self)
                     case "clipset": launcher.flash("Sent \(m.text ?? "clipboard") to \(name)")
@@ -1523,6 +1524,8 @@ final class Launcher: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegate
         // what someone at that Mac sees: black while you use it, and locked once you're done
         item("Keep Screen Dark", #selector(toggleDark(_:)),
              "While you use \(mac.name) from here, its own monitors show black, and it locks 2 minutes after you stop.").state = mac.dark ? .on : .off
+        item("Keep Awake While Connected", #selector(toggleAwake(_:)),
+             "\(mac.name)'s display doesn't turn off, and so doesn't lock, while you use it from another device.").state = mac.awake ? .on : .off
         _ = item("Lock \(mac.name)", #selector(lockMac(_:)), nil)
         more.addItem(.separator())
         let codecItem = more.addItem(withTitle: "Video Codec", action: nil, keyEquivalent: "")
@@ -1701,6 +1704,14 @@ final class Launcher: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegate
         mac.dark.toggle()
         rebuild()
         var m = Msg("dark"); m.dark = mac.dark
+        mac.wire?.send(m)
+    }
+
+    @objc func toggleAwake(_ sender: NSMenuItem) {
+        guard let mac = sender.representedObject as? Remote else { return }
+        mac.awake.toggle()
+        rebuild()
+        var m = Msg("awake"); m.awake = mac.awake
         mac.wire?.send(m)
     }
 
@@ -1948,7 +1959,7 @@ default:
     if args.dropFirst().first == "--selftest" { pairSelfTest() }
     guard args.count >= 3 else {
         print("usage: hither <host> <app> [window-title-substring]\n       hither <host> --list\n       hither <host> --codec h264|hevc|hevc422"
-            + "\n       hither <host> --dark on|off\n       hither <host> --lock\n       hither <host> @desktop"
+            + "\n       hither <host> --dark on|off\n       hither <host> --awake on|off\n       hither <host> --lock\n       hither <host> @desktop"
             + "\n       hither <host> --send-clipboard|--get-clipboard\n       hither <host> --send-files <path>…")
         exit(1)
     }
@@ -1959,6 +1970,14 @@ default:
         w.onClose = { exit(1) }
         w.start()
         var m = Msg("dark"); m.dark = args[3] == "on"
+        w.send(m)
+    } else if args[2] == "--awake", args.count > 3 {   // same as the launcher's Keep Awake While Connected
+        let w = dial(args[1])
+        listWire = w
+        w.onMsg = { m in print("keep awake while connected: \(m.awake == false ? "off" : "on")"); exit(0) }
+        w.onClose = { exit(1) }
+        w.start()
+        var m = Msg("awake"); m.awake = args[3] == "on"
         w.send(m)
     } else if args[2] == "--lock" {
         let w = dial(args[1])

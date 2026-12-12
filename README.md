@@ -31,6 +31,10 @@ local network.
   follows the pointer: where it is across the window is where it is across that screen.
 - **Sharp text.** While its screen is dark, the other Mac switches to its roomiest Retina mode as long as you're
   viewing its windows on a Retina screen, so they're captured at 2x (a Native Desktop leaves it as it is).
+- **Stays awake while you use it.** A Mac you're using from another device keeps its display awake, so it
+  doesn't turn off and lock under you after a few minutes without input. It sleeps and locks as usual once you
+  disconnect (or five minutes after you hide its windows). **Keep Awake While Connected**, in that Mac's menu,
+  turns this off, for a Mac on battery that should rather sleep.
 - **Keep Screen Dark.** While you use a Mac from here, its own monitors show black, so whoever sits near it
   doesn't see what you're doing. Two minutes after you close its last window, it locks and the monitors come
   back showing the lock screen. **Lock** locks it right away.
@@ -76,7 +80,7 @@ Pairing is mutual, so both Macs can open each other's windows. Tick **Settings �
 A Mac on another network (over [Tailscale](https://tailscale.com)) doesn't show up nearby: choose **Settings › Pair with Mac at
 Address…** and type its Tailscale name or IP. You'll need to click Pair on that Mac's screen too, so have Screen
 Sharing open. Pair as many Macs as you like; each gets its own section in the menu: its Desktop, its open windows, Recent,
-and a submenu named after it with Clipboard, Keep Screen Dark, Lock, Video Codec, Screen Share and Unpair.
+and a submenu named after it with Clipboard, Keep Screen Dark, Keep Awake While Connected, Lock, Video Codec, Screen Share and Unpair.
 
 ## Use
 
@@ -100,7 +104,7 @@ when you leave.
   Tailscale name or IP; Hither keeps the address it answered on as a way back. Paired iPhones and iPads get their
   own **Unpair** item under **Settings** in the Mac's menu.
 - **Each Mac** has its Desktop, its open windows and All Apps (apps you opened lately first), and a ⋯ menu beside
-  its name: Send and Get Clipboard, Send Files, Keep Screen Dark, Lock, Video Codec (H.264 or HEVC, for every
+  its name: Send and Get Clipboard, Send Files, Keep Screen Dark, Keep Awake While Connected, Lock, Video Codec (H.264 or HEVC, for every
   window that Mac sends) and Unpair. Keep Screen Dark works as on a Mac: the Mac's own monitors show black while you
   use it from here, and it locks 2 minutes after its last session closes or hangs up.
 - **Touch:** tap to click (tap again quickly for a double click), two-finger tap to right-click, drag to scroll

@@ -479,7 +479,7 @@ final class StreamController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func moreMenu() -> [UIMenuElement] {
-        let name = mac.name, dark = macs.dark[mac.id] ?? false
+        let name = mac.name, dark = macs.dark[mac.id] ?? false, awake = macs.awake[mac.id] ?? true
         let clip = UIMenu(options: .displayInline, children: [
             UIAction(title: "Send Clipboard to \(name)", image: symbol("doc.on.clipboard")) { [weak self] _ in
                 guard let self else { return }
@@ -496,6 +496,11 @@ final class StreamController: UIViewController, UIDocumentPickerDelegate {
                      image: symbol("moon"), state: dark ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 macs.setDark(!dark, on: mac)
+            },
+            UIAction(title: "Keep Awake While Connected", subtitle: "\(name)'s display doesn't turn off, and so doesn't lock, while you use it",
+                     image: symbol("sun.max"), state: awake ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                macs.setAwake(!awake, on: mac)
             },
             UIAction(title: "Lock \(name)…", image: symbol("lock")) { [weak self] _ in self?.confirmLock() },
         ] + (SavedPassword.has(mac.id) ? [

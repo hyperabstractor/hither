@@ -192,6 +192,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
     var lastFrame: CVPixelBuffer?   // re-sent on a codec switch
     var pumpQueued = false
     var visible = true
+    var hiddenAt: CFTimeInterval = 0   // …since when it isn't (Awake counts it a while longer)
     var inbox: FileInbox?   // files coming in on this connection (Send Clipboard with Finder files copied)
 
     init(_ conn: NWConnection) {
@@ -227,6 +228,10 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         case "dark":
             let on = m.dark ?? false
             DispatchQueue.main.async { Dark.enabled = on }
+            Task { await list() }   // reply with the new state
+        case "awake":
+            let on = m.awake ?? true
+            DispatchQueue.main.async { Awake.enabled = on }
             Task { await list() }   // reply with the new state
         case "lock": DispatchQueue.main.async { Dark.lock() }
         case "unlock": if let pw = m.text, !pw.isEmpty { unlock(pw) { [weak self] in self?.wire.send($0) } }
@@ -314,6 +319,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
             audioQ.async { self.audioOn = on }
             log("\(appName) audio \(on ? "on" : "off (another window plays it)")")
         case "visible":   // proxy window fully hidden (minimized, other Space, covered, app hidden) → encode nothing
+            if visible, m.down == false { hiddenAt = CACurrentMediaTime() }
             visible = m.down ?? true
             log("\(appName) \(visible ? "visible" : "hidden — paused")")
             pump()   // newly visible: send whatever changed while hidden
@@ -354,6 +360,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         var m = Msg("windows")
         m.codec = currentCodec()
         m.dark = Dark.enabled
+        m.awake = Awake.enabled
         m.items = q.sync {
             candidates(c).map { w in
                 let o = w.owningApplication!
@@ -1237,6 +1244,38 @@ enum Virtual {
     }
 }
 
+/// In use from another device, this Mac's display stays awake: left to itself it would turn off after a few minutes
+/// without input (reading there, or working in another session, is none), and a Mac that asks for its password at
+/// once is then locked under whoever is using it. Held while a viewer shows something of this Mac, and as long after
+/// it's hidden there as an iPad keeps a session it isn't showing (SessionBook.parkedLimit); then the Mac sleeps and
+/// locks as it always does. Like a video player's: macOS drops it if the host dies. On unless a viewer turned it
+/// off (Keep Awake While Connected: a Mac on battery may rather sleep). Main queue.
+enum Awake {
+    static let url = configDir.appending(path: "no-awake")
+    static var enabled = !FileManager.default.fileExists(atPath: url.path) {
+        didSet {
+            if enabled { try? FileManager.default.removeItem(at: url) } else { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            log("keep awake while connected: \(enabled ? "on" : "off")")
+            tick(CACurrentMediaTime())
+        }
+    }
+    static var held: IOPMAssertionID = 0   // 0: not held
+
+    static func tick(_ now: CFTimeInterval) {
+        let wanted = enabled && sessions.values.contains { $0.opened && !$0.ended && ($0.visible || now - $0.hiddenAt < SessionBook.parkedLimit) }
+        if wanted, held == 0 {
+            let err = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                                  IOPMAssertionLevel(kIOPMAssertionLevelOn), "Hither: in use from another device" as CFString, &held)
+            if err != kIOReturnSuccess { held = 0 }
+            log("display kept awake while in use: \(err == kIOReturnSuccess ? "on" : "error \(err)")")
+        } else if !wanted, held != 0 {
+            IOPMAssertionRelease(held)
+            held = 0
+            log("display kept awake while in use: off")
+        }
+    }
+}
+
 /// Keep Screen Dark: while anything here is streamed, this Mac's own monitors show black, so whoever is near it
 /// doesn't see what you do. Their gamma tables are zeroed: capture happens before gamma, so the stream is unaffected,
 /// and macOS restores the colors by itself if this process dies. Two minutes after the last stream closes, the Mac
@@ -1271,6 +1310,7 @@ enum Dark {
         let now = CACurrentMediaTime()
         let streaming = sessions.values.contains { $0.opened && !$0.ended }
         if streaming { lastStream = now }
+        Awake.tick(now)
         let idle = now - lastStream
         if enabled && !streaming && idle >= grace && idle < grace + 2 && now - lockedAt > grace {
             log("nothing streamed for \(Int(grace)) s: locking")
