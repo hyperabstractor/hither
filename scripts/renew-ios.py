@@ -60,7 +60,8 @@ def reachable_devices():
     return {
         device["hardwareProperties"]["udid"]
         for device in json.loads(listing)["result"]["devices"]
-        if device["hardwareProperties"]["reality"] == "physical"
+        if device.get("hardwareProperties", {}).get("reality") == "physical"
+        and device["hardwareProperties"].get("udid")
         and device["connectionProperties"].get("pairingState") == "paired"
         and device["connectionProperties"].get("tunnelState") != "unavailable"
         and device["connectionProperties"].get("transportType")
