@@ -253,7 +253,10 @@ func testTrackpad() throws {
 /// and it comes to rest on a page however it's let go.
 func testShortcutStrip() throws {
     let keys = ShortcutStrip.keys
-    try expectEqual(keys.prefix(4).map(\.title), ["Cut", "Copy", "Paste", "Undo"])          // the first page: as it was
+    var strip = keys.map(\.title)
+    strip.insert("iPhone", at: ShortcutStrip.devicePasteIndex)
+    try expectEqual(Array(strip.prefix(5)), ["Cut", "Copy", "Paste", "iPhone", "Undo"])
+    try expectEqual(ShortcutStrip.Layout(width: 385, gap: 8).count, strip.count)
     try expectEqual(keys.prefix(4).map(\.code), [0x07, 0x08, 0x09, 0x06])
     try expectEqual(keys.prefix(4).allSatisfy { $0.flags == Keymap.command && $0.heldCode == nil }, true)
     try expectEqual(Set(keys.map { [$0.code, Int($0.flags)] }).count, keys.count)             // no shortcut twice

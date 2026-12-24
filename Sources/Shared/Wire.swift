@@ -18,6 +18,7 @@ public struct Msg: Codable {
     public var w: Double?, h: Double?, x: Double?, y: Double?, dx: Double?, dy: Double?
     public var k: Int?, b: Int?, c: Int?, p: Int?, mp: Int?
     public var text: String?         // "text": typed characters (iPhone keyboard), not key codes
+    public var pasteTarget: UUID?    // "kbinfo": changes whenever the keyboard's destination changes
     public var f: UInt64?, seq: UInt32?
     public var n: UInt32?            // input order: also sent over UDP, so the host applies each once, in order
     public var down: Bool?, rep: Bool?
@@ -197,6 +198,7 @@ public final class Wire {
     public var onFileData: (Data) -> Void = { _ in }
     public var onClose: () -> Void = {}
     public var maxLen = Int.max   // cap it where the peer isn't authenticated yet (pairing)
+    public var maxClipLen: Int?   // keyboards can send an image without raising the limit on key messages
     private let sendLock = NSLock()  // audio, encoder and control messages arrive from different queues
     private var closed = false
     private var closing = false
@@ -233,7 +235,8 @@ public final class Wire {
             }
             var r = Reader(h)
             let kind = r.u8(), len = Int(r.u32())
-            guard len <= self.maxLen else { log("oversized message"); self.close(); return }
+            let limit = kind == 4 ? self.maxClipLen ?? self.maxLen : self.maxLen
+            guard len <= limit else { log("oversized message"); self.close(); return }
             self.conn.receive(minimumIncompleteLength: len, maximumLength: len) { body, _, _, err in
                 guard let body, body.count == len, err == nil else { self.close(); return }
                 if kind == 1 {

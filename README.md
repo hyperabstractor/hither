@@ -154,7 +154,8 @@ when you leave.
   it again for the next app, or tap an app in it. It switches to the one picked two seconds after your last tap.
 - **An iPhone as the iPad's keyboard:** on the iPhone, Home › Use as a Keyboard: its own keyboard (with its
   languages, dictation and swipe typing) and, filling the rest of the screen, big esc, tab, Delete, Return, ⌃ ⌥ ⌘ ⇧,
-  arrows, and a strip of the Mac's shortcuts: Cut, Copy, Paste, Undo, and swiped sideways, Redo, Select All, Find,
+  arrows, and a strip of shortcuts. The first four are Cut, Copy, Paste and a clipboard marked **iPhone**.
+  Swipe sideways for Undo, Redo, Select All, Find,
   Save, then two Screenshot keys (drag an area; touch and hold the key for the whole screen): Save puts it in a
   file on the Mac, Copy on the Mac's clipboard. Then Spotlight, Close and ⌘` (the app's next window). On the iPad, Home shows **Pair with iPhone's Keyboard** the first time: check
   both show the same code. From then on the iPad connects to it by itself whenever the iPhone shows its keyboard
@@ -166,6 +167,11 @@ when you leave.
   with: its corrections revise the Mac's text as dictation's do; off for commands and code), and with more than one
   session open on the iPad a swap button shows the next one there, round all of them. The ⌘⇥ key is the iPad's
   ⌘⇥ button: the Mac's app switcher, on a Desktop.
+- **Paste from iPhone:** copy text, a link or an image, return to Keys, then tap the clipboard marked **iPhone**
+  beside Paste. Hither sends the first item (up to 8 MB) to the Mac in the active session, replacing its clipboard,
+  then presses ⌘V after the Mac confirms receipt. Switching sessions cancels the keystroke. The iPad doesn't
+  read or write its own clipboard. Both devices need the updated app. The regular **Paste** key still sends
+  ⌘V using whatever is already on the Mac.
 - **…and its trackpad:** on that Keyboard screen, switch from Keys to **Trackpad** (put the keyboard away with the
   button at the top right and it has the whole screen). One finger moves a pointer the iPad draws over the picture,
   faster the faster you go; tap to click (twice quickly to double-click), two-finger tap to right-click, two fingers

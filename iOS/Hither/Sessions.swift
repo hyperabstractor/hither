@@ -30,6 +30,22 @@ final class Sessions: ObservableObject {
                 default: self?.inUse?.view.typed(m)
                 }
             }
+            keyboard?.onPaste = { [weak self] paste, reply in
+                let target = paste.target
+                guard let self, keyboard?.pasteTarget == target, let window = inUse else {
+                    return reply("Session changed. Tap again.")
+                }
+                // Use the session's own connection. The iPad never opens its pasteboard.
+                window.setClipboard(paste.clip) { [weak self, weak window] ready in
+                    guard ready else { return reply("Mac clipboard unavailable. Try again.") }
+                    guard let self, keyboard?.pasteTarget == target, let window, window === inUse else {
+                        return reply("Session changed. Paste cancelled.")
+                    }
+                    window.view.closeSwitcher()
+                    let sent = window.view.shortcut(0x09, modifiers: [Keymap.leftCommand])   // ⌘V
+                    reply(sent ? nil : "Session disconnected.")
+                }
+            }
             keyboard?.targets = { [weak self] in self?.all.count ?? 0 }
             keyboard?.targetIsDesktop = { [weak self] in self?.inUse?.isDesktop ?? false }
             keyboard?.target = { [weak self] in
@@ -268,12 +284,13 @@ final class Sessions: ObservableObject {
         for (id, w) in windows { w.move(to: book.place(id), now: t) }
         let owner = book.audioOwner
         for (id, w) in windows { w.audioOwner = id == owner }
+        let ordered = book.sessions.compactMap { windows[$0.id] }
+        if ordered.map(\.id) != all.map(\.id) { all = ordered }
         if owner != audioOwner {
             audioOwner = owner
             AudioOut.shared.hand(to: owner.flatMap { windows[$0] }.map(ObjectIdentifier.init))
+            keyboard?.targetChanged()
         }
-        let ordered = book.sessions.compactMap { windows[$0.id] }
-        if ordered.map(\.id) != all.map(\.id) { all = ordered }
         if book.shown != shownBefore {   // which window shows what changed: lists that say so are out of date
             shownBefore = book.shown
             objectWillChange.send()

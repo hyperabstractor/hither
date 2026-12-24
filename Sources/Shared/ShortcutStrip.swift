@@ -3,7 +3,7 @@ import Foundation
 
 /// The strip of Mac shortcuts along the bottom of an iPhone that's another device's keyboard (the iOS app's
 /// KeyboardScreen): four keys to a page, swiped sideways for the next four, so it holds as many as there are without
-/// a key getting smaller. Each is the Mac's own shortcut, by key position, as from a keyboard there.
+/// a key getting smaller. The device's native paste control sits beside the Mac's own Paste shortcut.
 public enum ShortcutStrip {
     public struct Key: Equatable {
         /// What the key shows: a title (two short lines at most), an SF Symbol, or the symbol with the title small
@@ -20,6 +20,7 @@ public enum ShortcutStrip {
     }
 
     public static let perPage = 4
+    public static let devicePasteIndex = 3
 
     public static let keys: [Key] = [
         // ⌘X ⌘C ⌘V ⌘Z
@@ -44,7 +45,7 @@ public enum ShortcutStrip {
     public struct Layout {
         public let width: CGFloat, gap: CGFloat, peek: CGFloat, count: Int
 
-        public init(width: CGFloat, gap: CGFloat, peek: CGFloat = 18, count: Int = ShortcutStrip.keys.count) {
+        public init(width: CGFloat, gap: CGFloat, peek: CGFloat = 18, count: Int = ShortcutStrip.keys.count + 1) {
             self.width = width; self.gap = gap; self.peek = peek; self.count = count
         }
 

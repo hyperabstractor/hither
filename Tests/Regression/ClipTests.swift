@@ -37,6 +37,33 @@ func testClip() throws {
     let files = Clip.read(pb)
     try expectTrue(files.files)
     try expectTrue(files.parts.isEmpty)
+
+    // The keyboard sends one item, addressed to the session shown when Paste was tapped.
+    let target = UUID()
+    var info = Msg("kbinfo")
+    info.pasteTarget = target
+    let decoded = try JSONDecoder().decode(Msg.self, from: JSONEncoder().encode(info))
+    try expectEqual(decoded.pasteTarget, target)
+    let multiline = Data("one\ntwo\t🦋".utf8)
+    for (type, payload) in [("public.utf8-plain-text", multiline), ("public.png", Data(repeating: 7, count: Clip.limit)),
+                            ("public.jpeg", Data(repeating: 1, count: 100_000))] {
+        let frame = KeyboardPaste(target: target, seq: 42, clip: Clip([(type, payload)])).encoded()
+        try expectTrue(frame.count <= KeyboardPaste.frameLimit)
+        let paste = try KeyboardPaste(decoding: frame).orThrow("keyboard paste didn't decode")
+        try expectEqual(paste.target, target)
+        try expectEqual(paste.seq, 42)
+        try expectEqual(paste.clip.parts.first?.type, type)
+        try expectTrue(paste.clip.parts.first?.data == payload)
+        try expectNil(KeyboardPaste(decoding: frame.dropLast()))
+        if type == "public.utf8-plain-text" {
+            paste.clip.write(copy)
+            try expectEqual(copy.string(forType: .string), String(decoding: multiline, as: UTF8.self))
+        }
+    }
+    for invalid in [Clip(), c, Clip(files: true), Clip([("public.file-url", text)]),
+                    Clip([("public.png", Data(repeating: 0, count: Clip.limit + 1))])] {
+        try expectNil(KeyboardPaste(decoding: KeyboardPaste(target: target, seq: 1, clip: invalid).encoded()))
+    }
 }
 
 extension Optional {

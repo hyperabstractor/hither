@@ -6,7 +6,7 @@ import UIKit
 /// This device as the keyboard of another showing Hither (KeyLink): its own keyboard along the bottom, with all it
 /// brings (other languages, dictation, swipe typing), and the rest of the screen for the keys it lacks, big: esc, tab,
 /// ⌘⇥, Delete, Return, the modifiers, the arrows, and a strip of the Mac's shortcuts, swiped sideways for more of
-/// them (ShortcutStrip): Cut, Copy, Paste, Undo first. Or, in their place, a trackpad (PadView) for the Mac's
+/// them (ShortcutStrip): Cut, Copy, Paste and Paste from this device first. Or, in their place, a trackpad for the Mac's
 /// pointer, which the other device draws; with the keyboard put away it has the whole screen.
 struct KeyboardScreen: View {
     @ObservedObject var keys: KeyLink
@@ -53,7 +53,11 @@ final class KeyboardController: UIViewController {
     private var keyboardAway = false   // put away with its button: it stays away until that brings it back
     private var rows: [[UIButton]] = []
     private let strip = StripScroll()   // the Mac's shortcuts (ShortcutStrip), a page of four at a time
-    private var stripKeys: [UIButton] = []
+    private var stripKeys: [UIView] = []
+    private let devicePaste = DevicePasteKey()
+    private var pasteSeq: UInt32 = 0
+    private var pendingPaste: UInt32?
+    private var pasteNote: String?
     private var stripPage = UserDefaults.standard.integer(forKey: "keyboard.strip")   // the page it rests on: as left
     private var holding: Timer?, heldFired = false   // a strip key touched and held for its other shortcut
     private var switchKey: UIButton!   // ⌘⇥: the Mac's app switcher, where the other device shows a Desktop
@@ -170,6 +174,8 @@ final class KeyboardController: UIViewController {
         strip.alwaysBounceHorizontal = true
         strip.delegate = self
         stripKeys = ShortcutStrip.keys.map(stripKey)
+        devicePaste.onPaste = { [weak self] item in self?.pasteFromDevice(item) }
+        stripKeys.insert(devicePaste, at: ShortcutStrip.devicePasteIndex)
         stripKeys.forEach(strip.addSubview)
         view.addSubview(strip)
 
@@ -190,6 +196,8 @@ final class KeyboardController: UIViewController {
             switch m.t {
             case "kbreset": self?.typing.reset()
             case "kbused": self?.used()
+            case "kbpasted":
+                if let seq = m.seq { self?.finishPaste(seq, m.text ?? "Paste sent") }
             default: break
             }
         }
@@ -197,6 +205,9 @@ final class KeyboardController: UIViewController {
             .sink { [weak self] _ in self?.say() }.store(in: &watching)
         keys.$sessionsThere.combineLatest(keys.$desktopThere).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.view.setNeedsLayout() }.store(in: &watching)
+        keys.$pasteDestination.removeDuplicates().sink { [weak self] _ in
+            if let self, let seq = pendingPaste { finishPaste(seq, "Session changed. Paste cancelled.") }
+        }.store(in: &watching)
         // a sheet (the pairing code) takes the keyboard: back once it's gone; and what's latched goes with the link
         keys.$prompt.receive(on: DispatchQueue.main).sink { [weak self] p in if p == nil { self?.showKeyboard() } }.store(in: &watching)
         keys.$screen.receive(on: DispatchQueue.main).sink { [weak self] s in
@@ -238,6 +249,44 @@ final class KeyboardController: UIViewController {
         correctButton.accessibilityLabel = typing.corrects ? "Autocorrection is on" : "Autocorrection is off"
     }
 
+    private func pasteFromDevice(_ item: NSItemProvider) {
+        guard pendingPaste == nil else { return }
+        pasteSeq &+= 1
+        let seq = pasteSeq
+        pendingPaste = seq
+        guard let target = keys.pasteDestination else {
+            return finishPaste(seq, keys.typingInto.isEmpty ? "Connect to a session first." : "Update Hither on the other device.")
+        }
+        _ = take()
+        typing.reset()
+        pasteNote = "Pasting…"
+        say()
+        DevicePasteKey.load(item) { [weak self] clip in
+            guard let self, pendingPaste == seq else { return }
+            guard let clip, clip.size > 0 else { return finishPaste(seq, "Couldn’t read that item.") }
+            guard clip.size <= Clip.limit else { return finishPaste(seq, "Item exceeds the 8 MB limit.") }
+            if !keys.sendPaste(KeyboardPaste(target: target, seq: seq, clip: clip)) {
+                finishPaste(seq, "Session changed. Paste cancelled.")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            self?.finishPaste(seq, "No paste confirmation. Check the Mac.")
+        }
+    }
+
+    private func finishPaste(_ seq: UInt32, _ message: String) {
+        guard pendingPaste == seq else { return }
+        pendingPaste = nil
+        pasteNote = message
+        say()
+        UIAccessibility.post(notification: .announcement, argument: message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, pasteSeq == seq else { return }
+            pasteNote = nil
+            say()
+        }
+    }
+
     /// What it types into, or what's missing for it to type anywhere.
     private func say() {
         let other = UIDevice.current.userInterfaceIdiom == .pad ? "iPhone or iPad" : "iPad"
@@ -250,6 +299,9 @@ final class KeyboardController: UIViewController {
         } else {
             status.text = "Looking for \(keys.paired.map(\.name).joined(separator: ", "))…"
             detail.text = "Open Hither there, on the same Wi-Fi or this device's hotspot."
+        }
+        if let pasteNote {
+            if detail.isHidden { status.text = pasteNote } else { detail.text = pasteNote }
         }
     }
 

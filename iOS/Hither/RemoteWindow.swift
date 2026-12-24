@@ -58,6 +58,7 @@ final class RemoteWindow: ObservableObject, Identifiable {
     private var refitUntil = 0.0             // a duplicate closed: a size change before this is the Mac putting it back
     private var menuSeq: UInt32 = 0
     private var menuReplies: [UInt32: ([MenuEntry]?) -> Void] = [:]
+    private var clipboardReply: ((Bool) -> Void)?
 
     init(id: UUID, mac: Peer, item: Item, macs: Macs?, sessions: Sessions?, scale: Double) {
         self.id = id; self.mac = mac; self.item = item; self.macs = macs; self.sessions = sessions
@@ -245,6 +246,10 @@ final class RemoteWindow: ObservableObject, Identifiable {
 
     func handle(_ m: Msg) {
         switch m.t {
+        case "clipset", "cliperr":
+            let reply = clipboardReply
+            clipboardReply = nil
+            reply?(m.t == "clipset")
         case "opened":
             let id = m.k ?? 0
             // a window must be the one asked for; a Desktop's display may have changed (the host falls back to the
@@ -285,6 +290,15 @@ final class RemoteWindow: ObservableObject, Identifiable {
             if let seq = m.seq { menuReplies.removeValue(forKey: seq)?(m.menu ?? []) }
         default: break
         }
+    }
+
+    /// The host acknowledges a clipboard on the same wire, without a request ID. Allow only one
+    /// outstanding write and discard a late acknowledgement instead of pasting at a later cursor.
+    func setClipboard(_ clip: Clip, reply: @escaping (Bool) -> Void) {
+        guard opened, place.shown, let wire, clipboardReply == nil else { return reply(false) }
+        let deadline = CACurrentMediaTime() + 12
+        clipboardReply = { ok in reply(ok && CACurrentMediaTime() < deadline) }
+        wire.sendClip(clip.encoded())
     }
 
     /// On screen with a connection that has its window: bring it forward on the Mac (so the first tap and key land
@@ -508,6 +522,8 @@ final class RemoteWindow: ObservableObject, Identifiable {
         let w = wire
         wire = nil
         w?.close()
+        clipboardReply?(false)
+        clipboardReply = nil
         let waiting = menuReplies
         menuReplies = [:]
         waiting.values.forEach { $0(nil) }

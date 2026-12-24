@@ -20,7 +20,9 @@ import UIKit
 ///                       (PadView)
 ///                       "kbnext" (show the next session open there), "kbswitch" (the Mac's app switcher, as
 ///                       the ⌘⇥ button there: again for the next app)
-///   screen → keyboard   "kbinfo" {title, c, down} (what it types into, of how many sessions open, and whether
+///                       KeyboardPaste (a kind-4 frame, only to a screen advertising a pasteTarget)
+///   screen → keyboard   "kbpasted" {seq, text} (receipt, with a reason if it failed)
+///                       "kbinfo" {title, c, down, pasteTarget} (what it types into, of how many sessions open, and whether
 ///                       that's a Desktop), "kbreset" (the Mac's cursor moved: what was typed
 ///                       can't be revised from there any more), "kbused" (a click took the latched modifiers)
 ///   both, first         "kbhello" {peer}
@@ -46,6 +48,8 @@ final class KeyLink: ObservableObject {
     private(set) var latched: UInt64 = 0           // modifiers latched on it, for the next click here
     /// What's typed there ("text", "key"): for the session in use.
     var onInput: (Msg) -> Void = { _ in }
+    var onPaste: (KeyboardPaste, @escaping (String?) -> Void) -> Void = { _, reply in reply("No session") }
+    private(set) var pasteTarget = UUID()
     /// What the session in use shows, for the keyboard to say what it types into ("" = nothing open), and how many
     /// sessions are open (more than one: the keyboard offers to switch).
     var target: () -> String = { "" }
@@ -58,6 +62,7 @@ final class KeyLink: ObservableObject {
     @Published private(set) var typingInto = ""    // …and what that shows
     @Published private(set) var sessionsThere = 0  // …of this many sessions open there
     @Published private(set) var desktopThere = false   // …and it's a Mac's Desktop (where its app switcher shows)
+    @Published private(set) var pasteDestination: UUID?
     /// "kbreset", "kbused": for the Keyboard screen.
     var onScreen: (Msg) -> Void = { _ in }
 
@@ -115,6 +120,8 @@ final class KeyLink: ObservableObject {
         wire = nil; dialing = nil
         w?.close(); d?.close()
         keyboard = nil; screen = nil
+        pasteDestination = nil
+        pasteTarget = UUID()
         latched = 0; typingInto = ""; sessionsThere = 0; desktopThere = false; sentTarget = nil
     }
 
@@ -219,14 +226,24 @@ final class KeyLink: ObservableObject {
                 dialing = nil
                 wire = w
                 keyboard = p
+                w.maxClipLen = KeyboardPaste.frameLimit
                 var hello = Msg("kbhello"); hello.peer = myID
                 w.send(hello)
-                tellTarget()
+                targetChanged()
                 return
             }
             guard wire === w else { return }
             if m.t == "kblatch" { latched = m.f ?? 0 } else { onInput(m) }
             tellTarget()   // typed into something else than it was told: say so
+        }
+        w.onClip = { [weak self, weak w] data in
+            guard let self, let w, wire === w, keyboard != nil, let paste = KeyboardPaste(decoding: data) else { return }
+            onPaste(paste) { [weak w, seq = paste.seq] error in
+                var receipt = Msg("kbpasted")
+                receipt.seq = seq
+                receipt.text = error
+                w?.send(receipt)
+            }
         }
         w.onClose = { [weak self, weak w] in
             guard let self, let w else { return }
@@ -234,6 +251,7 @@ final class KeyLink: ObservableObject {
             guard wire === w else { return }
             wire = nil
             keyboard = nil
+            pasteTarget = UUID()
             latched = 0
             sentTarget = nil
         }
@@ -250,6 +268,13 @@ final class KeyLink: ObservableObject {
         wire?.send(m)
     }
 
+    /// Even switching away and back, or reconnecting to the same keyboard, invalidates a paste in flight.
+    func targetChanged() {
+        pasteTarget = UUID()
+        sentTarget = nil
+        tellTarget()
+    }
+
     /// What the keyboard types into, whenever it changes.
     private func tellTarget() {
         guard keyboard != nil, let w = wire else { return }
@@ -257,6 +282,7 @@ final class KeyLink: ObservableObject {
         guard all != sentTarget else { return }
         sentTarget = all
         var m = Msg("kbinfo"); m.title = t; m.c = n; m.down = desktop
+        if !t.isEmpty { m.pasteTarget = pasteTarget }
         w.send(m)
     }
 
@@ -304,7 +330,9 @@ final class KeyLink: ObservableObject {
             guard let self, let w, wire === w else { return }
             switch m.t {
             case "kbhello": screen = paired.first { $0.id == m.peer }
-            case "kbinfo": typingInto = m.title ?? ""; sessionsThere = m.c ?? 0; desktopThere = m.down ?? false
+            case "kbinfo":
+                typingInto = m.title ?? ""; sessionsThere = m.c ?? 0; desktopThere = m.down ?? false
+                pasteDestination = m.pasteTarget
             default: onScreen(m)
             }
         }
@@ -312,6 +340,7 @@ final class KeyLink: ObservableObject {
             guard let self, let w, wire === w else { return }
             wire = nil
             screen = nil
+            pasteDestination = nil
             typingInto = ""
             sessionsThere = 0
             desktopThere = false
@@ -319,6 +348,7 @@ final class KeyLink: ObservableObject {
         let old = wire
         wire = w
         screen = nil
+        pasteDestination = nil
         old?.close()
         w.start()
         var hello = Msg("kbhello"); hello.peer = myID
@@ -329,5 +359,11 @@ final class KeyLink: ObservableObject {
     func send(_ m: Msg) {
         guard screen != nil else { return }
         wire?.send(m)
+    }
+
+    func sendPaste(_ paste: KeyboardPaste) -> Bool {
+        guard screen != nil, let wire, pasteDestination == paste.target else { return false }
+        wire.sendClip(paste.encoded())
+        return true
     }
 }
