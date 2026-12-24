@@ -24,8 +24,21 @@ func testKeymap() throws {
     try expectEqual(Keymap.implicitFlags(0x75), Keymap.function)                         // forward delete
     try expectEqual(Keymap.implicitFlags(0x4C), Keymap.numericPad)                       // keypad enter
     try expectEqual(Keymap.implicitFlags(0x00), 0)
-    // ⌥ stands in for ⌘ on the keys iPadOS keeps with ⌘ (Tab, Space, H), with or without ⇧, and on nothing else
     let o = Keymap.option, c = Keymap.command
+    let cycle = Keymap.control | o
+    for desktop in [true, false] {
+        try expectTrue(Keymap.cyclesSessions(Keymap.tab, flags: cycle, desktop: desktop))
+        try expectTrue(Keymap.cyclesSessions(Keymap.tab, flags: cycle | Keymap.capsLock, desktop: desktop))
+        try expectFalse(Keymap.cyclesSessions(Keymap.space, flags: cycle, desktop: desktop))
+        for flags in [0, Keymap.control, c, cycle | Keymap.shift, cycle | c] {
+            try expectFalse(Keymap.cyclesSessions(Keymap.tab, flags: flags, desktop: desktop))
+        }
+        for flags in [o, o | Keymap.shift] {
+            try expectEqual(Keymap.cyclesSessions(Keymap.tab, flags: flags, desktop: desktop), !desktop)
+        }
+    }
+
+    // ⌥ stands in for ⌘ on the keys iPadOS keeps with ⌘ (Tab, Space, H), with or without ⇧, and on nothing else
     for key in [Keymap.tab, Keymap.space, Keymap.h] {
         try expectTrue(Keymap.standsIn(key, flags: o))
         try expectTrue(Keymap.standsIn(key, flags: o | Keymap.shift | Keymap.capsLock))

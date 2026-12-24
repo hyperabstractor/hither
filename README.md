@@ -118,6 +118,8 @@ when you leave.
   a new selection instead.
 - **Mouse and trackpad** on an iPad: point, click, secondary-click, drag and scroll as on a Mac. A trackpad's
   scroll glides on after the fingers lift.
+- **Next session:** on a hardware keyboard, hold Control and Option and tap Tab to cycle through open Hither
+  sessions from a Desktop or an individual window. This does the same thing as the swap button on the iPhone.
 - **Typing:** the keyboard button types into the window. The bar above the keyboard has esc, tab, arrows and
   ⌃ ⌥ ⌘ ⇧, which apply to the next key or tap (⌘ then S saves). A hardware keyboard sends Mac keys, shortcuts
   included, except the ones iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe shortcuts). For those, ⌥ stands in

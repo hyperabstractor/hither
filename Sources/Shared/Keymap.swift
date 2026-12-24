@@ -10,6 +10,13 @@ public enum Keymap {
     /// Mac key codes for the shortcuts sent on their own.
     public static let leftCommand = 0x37, leftControl = 0x3B, tab = 0x30, space = 0x31, h = 0x04
 
+    /// ⌃⌥Tab cycles Hither sessions. On a single window, ⌥Tab does too because the Mac's app switcher is offscreen.
+    public static func cyclesSessions(_ key: Int, flags: UInt64, desktop: Bool) -> Bool {
+        guard key == tab else { return false }
+        let modifiers = flags & (control | option | command | shift)
+        return modifiers == (control | option) || (!desktop && standsIn(key, flags: flags))
+    }
+
     /// ⌘⇥, ⌘Space and ⌘H from a hardware keyboard never reach an app on an iPad: iPadOS keeps them (its app switcher,
     /// its search, its Home Screen), and has no way for an app to ask for them. So ⌥ stands in for ⌘ on those keys:
     /// this is whether `key`, going down with `flags` held, is one of them (⌥ with or without ⇧; not with ⌘ or ⌃,

@@ -34,7 +34,7 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
     var onZoom: () -> Void = {}
     /// The on-screen keyboard went away: whoever takes hardware keys when it isn't up should have them again.
     var onResign: () -> Void = {}
-    /// ⌥⇥ on a hardware keyboard, on a window: the next session open here should show.
+    /// ⌃⌥⇥ on a hardware keyboard, or ⌥⇥ on a single window.
     var onNextSession: () -> Void = {}
     /// A session is open with the Mac. Without one nothing new is pressed (it would never reach the Mac, and its key
     /// up or repeats would go to the next session), and going without one forgets what was held: that session is gone.
@@ -956,8 +956,8 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
         send(m)
     }
 
-    /// Keys from a hardware keyboard, as Mac keys. Returns whether they went to the Mac (keys a Mac keyboard doesn't
-    /// have stay with the iPad). Presses that come together (⌘ and S in one event) arrive as a set, in no order: the
+    /// Keys from a hardware keyboard. Returns whether Hither handled them locally or sent them to the Mac.
+    /// Presses that come together (⌘ and S in one event) arrive as a set, in no order: the
     /// modifiers go first going down and last coming up, and each key also carries the modifiers iOS says are held,
     /// so ⌘S is ⌘S whatever the order, and even if ⌘ was held before this screen had the keyboard. They come from
     /// `typing` while the on-screen keyboard is up, else from the screen showing this view. A key that isn't a
@@ -979,12 +979,13 @@ final class StreamView: UIView, UIGestureRecognizerDelegate, UIEditMenuInteracti
                 var m = Msg("flags"); m.k = code; m.f = hardwareFlags
                 send(m)
             } else if down {
-                if !standingIn, !heldKeys.contains(code), Keymap.standsIn(code, flags: hardwareFlags | modifierFlags(key.modifierFlags)) {
-                    if code == Keymap.tab, !zoomable {   // a window: its picture wouldn't show the Mac's app switcher
-                        if live { onNextSession() }
+                if !standingIn, !heldKeys.contains(code) {
+                    let flags = hardwareFlags | modifierFlags(key.modifierFlags)
+                    if Keymap.cyclesSessions(code, flags: flags, desktop: zoomable) {
+                        onNextSession()
                         continue
                     }
-                    standIn(true)
+                    if Keymap.standsIn(code, flags: flags) { standIn(true) }
                 }
                 resetTyping()
                 hideEditMenu()
