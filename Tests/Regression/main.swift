@@ -33,6 +33,8 @@ do {
     try testFrameWindow()
     print("PASS frame window opens up over a long link and backs off when it fills")
     try testDisplayFit()
+    try testDesktopHandoff()
+    print("PASS headless Adaptive survives display replacement and returns to Native")
     print("PASS a dark display takes the mode the viewer's screen shows best")
     try testClip()
     try testClipChoosing()

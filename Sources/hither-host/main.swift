@@ -33,8 +33,12 @@ var lastInputAt: CFTimeInterval = 0
 /// Through a desktop they already see it there.
 var lastWindowInputAt: CFTimeInterval = 0
 var wakeID: IOPMAssertionID = 0, lastWake: CFTimeInterval = 0
-/// Runs on inputQ. Remote use counts as someone at this Mac: wakes a sleeping display (capture needs it) and
-/// resets the idle timer, exactly like touching its own keyboard.
+
+/// For a retired headless display ID CoreGraphics can return -1 and empty bounds.
+func usableDisplay(_ id: CGDirectDisplayID) -> Bool {
+    id != 0 && CGDisplayIsOnline(id) > 0 && !CGDisplayBounds(id).isEmpty
+}
+
 /// The monitor that shows display `id`: the one mirroring it, if it's a virtual display standing in for one, else itself.
 func monitor(behind id: CGDirectDisplayID) -> CGDirectDisplayID {
     var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
@@ -83,6 +87,7 @@ func unlock(_ password: String, reply: @escaping (Msg) -> Void) {
     }
 }
 
+/// Runs on inputQ. Remote use wakes the display and resets its idle timer.
 func wake() {
     guard CACurrentMediaTime() - lastWake > 1 else { return }
     lastWake = CACurrentMediaTime()
@@ -460,18 +465,23 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         // the monitor it stood for (its serial number); one that's gone, or never was: the main display
         var asked = id
         if CGDisplayVendorNumber(asked) == Virtual.vendor { asked = CGDisplaySerialNumber(asked) }
-        if asked == 0 || CGDisplayIsOnline(asked) == 0 || CGDisplayBounds(asked).isEmpty { asked = CGMainDisplayID() }
+        if !usableDisplay(asked) { asked = CGMainDisplayID() }
         // back after a hang-up (the iPad switched apps): the virtual display still standing in for its monitor
         // (Virtual.linger), from the first frame, not the monitor at its own size until "adapt" makes another
-        let stand = await withCheckedContinuation { c in
-            DispatchQueue.main.async { c.resume(returning: Virtual.displays[monitor(behind: asked)]?.display.displayID) }
+        let (screen, target) = await withCheckedContinuation { c in
+            DispatchQueue.main.async {
+                // A headless stand-in has no mirror for monitor(behind:) to find.
+                let owner = Virtual.displays.first { $0.value.display.displayID == asked }?.key
+                let screen = owner ?? monitor(behind: asked)
+                c.resume(returning: (screen, Virtual.displays[screen]?.display.displayID ?? asked))
+            }
         }
         q.sync {
             desktop = true
             opened = true
             codec = viewerCodec()
-            windowID = stand ?? asked
-            home = monitor(behind: windowID)   // a virtual display standing in (Virtual): the monitor it stands for
+            windowID = target
+            home = screen
             frame = CGDisplayBounds(windowID)
             if case .hostPort(_, let port) = wire.conn.endpoint { appName = "Desktop:\(port)" } else { appName = "Desktop" }
         }
@@ -489,17 +499,18 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
     /// (Re)attach capture to whatever display the window is on *now*. Displays come and go
     /// (Screen Sharing connects/disconnects, monitor sleeps), so a stopped stream retries instead of dying.
     func capture() async {
-        guard !ended else { return }
+        // A prior display's delayed retry can wake after show() already started capture.
+        guard q.sync(execute: { !ended && stream == nil }) else { return }
         guard q.sync(execute: readFrame) != nil else {
             if q.sync(execute: { desktop }) { log("no display yet, retrying"); return retry() }   // a headless Mac between screens
             return fail("window closed")
         }
         do {
             let c = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let setup: (SCContentFilter, SCStreamConfiguration)? = q.sync {
+            let setup: (filter: SCContentFilter, config: SCStreamConfiguration, target: CGWindowID)? = q.sync {
                 guard let r = readFrame() else { return nil }
                 let mine = desktop ? c.displays.first { $0.displayID == windowID } : nil
-                if desktop, mine == nil, CGDisplayIsOnline(windowID) != 0 { return nil }   // a virtual display, not listed yet
+                if desktop, mine == nil { return nil }   // a virtual display, not listed yet
                 guard let d = mine ?? c.displays.first(where: { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) }) ?? c.displays.first
                 else { return nil }
                 frame = r
@@ -507,21 +518,23 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
                 if !d.frame.contains(frame) { resize(min(r.width, d.frame.width), min(r.height, d.frame.height)) }
                 let f = filter(c)
                 scale = CGFloat(SCShareableContent.info(for: f).pointPixelScale)
-                return (f, config())
+                return (f, config(), windowID)
             }
             guard let setup else { log("no display yet, retrying"); return retry() }
-            let s = SCStream(filter: setup.0, configuration: setup.1, delegate: self)
+            let s = SCStream(filter: setup.filter, configuration: setup.config, delegate: self)
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
             if viewerAudio { try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQ) }
             try await s.startCapture()
             q.async {
-                guard !self.ended else { s.stopCapture { _ in }; return }
+                guard !self.ended, self.stream == nil, self.windowID == setup.target else {
+                    s.stopCapture { _ in }; return
+                }
                 self.stream = s
                 self.forceKey = true
                 if self.timer == nil { self.startPolling() }
                 var m = Msg("size"); m.w = self.frame.width; m.h = self.frame.height
                 self.wire.send(m)
-                log("streaming \(Int(self.frame.width))×\(Int(self.frame.height)) @\(self.scale)x on display \(setup.0.contentRect.size)")
+                log("streaming \(Int(self.frame.width))×\(Int(self.frame.height)) @\(self.scale)x on display \(setup.filter.contentRect.size)")
             }
         } catch {
             log("capture failed: \(error.localizedDescription), retrying")
@@ -597,7 +610,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func readFrame() -> CGRect? {
         if desktop {   // a display that went away (Screen Sharing's, say): follow the main one
-            if CGDisplayIsOnline(windowID) == 0 { windowID = CGMainDisplayID() }
+            if !usableDisplay(windowID) { windowID = CGMainDisplayID() }
             let r = CGDisplayBounds(windowID)
             return r.isEmpty ? nil : r
         }
@@ -628,11 +641,11 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
             if px != scale { log("\(appName): display now @\(px)x, capturing at that"); scale = px }
             // Moved where capture can't follow (partly off its display, onto another): the stream would keep the old
             // rect, now empty, and the viewer would see black. Set up capture again, which brings the window back.
-            stream?.updateConfiguration(config()) { [weak self] e in
+            stream?.updateConfiguration(config()) { [weak self, weak current = stream] e in
                 guard let self, let e else { return }
                 log("updateConfiguration for \(r): \(e.localizedDescription), reattaching")
                 q.async {
-                    guard let s = self.stream else { return }
+                    guard let s = self.stream, s === current else { return }
                     self.stream = nil
                     s.stopCapture { _ in }
                     self.retry()
@@ -762,6 +775,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ s: SCStream, didStopWithError error: Error) {
         q.async {
+            guard self.stream === s else { return }  // a display switch already replaced this stream
             log("capture stopped: \(error.localizedDescription) — reattaching")
             self.stream = nil
             self.retry()
@@ -1217,10 +1231,11 @@ enum Virtual {
         return ok
     }
 
-    /// Monitor `d` shows `v` (nil: itself again). Only until the host quits, like a mode change.
     /// Monitor `d` shows `v` (nil: itself again). Only until the host quits, like a mode change. False if it failed.
     @discardableResult
     static func mirror(_ d: CGDirectDisplayID, to v: CGDirectDisplayID?) -> Bool {
+        // macOS drops its fallback display when our virtual display takes over.
+        if !usableDisplay(d) { return true }
         let to = v ?? kCGNullDirectDisplay
         guard CGDisplayMirrorsDisplay(d) != to else { return true }
         var c: CGDisplayConfigRef?
@@ -1335,10 +1350,14 @@ enum Dark {
         enum Want { case snap(CGSize, CGSize, Double), retina }
         var want: [CGDirectDisplayID: Want] = [:], native = Set<CGDirectDisplayID>(), held = Set<CGDirectDisplayID>()
         let open = sessions.values.filter { $0.opened && !$0.ended }
+        let physical = physicalDisplays()
+        let layout = DesktopLayout(main: CGMainDisplayID(), monitors: Set(physical),
+                                   virtual: Virtual.displays.mapValues { $0.display.displayID })
         // a Desktop on screen decides its monitor's size; two of them (an iPad's and a Mac's): the one that asked
         // last. A hidden one (a Mac viewer's window minimized or covered) changes nothing: it keeps a virtual
         // display that's there as it is (`held`), so the Mac's windows don't move for it
         for s in open.sorted(by: { $0.adaptAt < $1.adaptAt }) where s.desktop {
+            s.home = layout.home(s.home, online: usableDisplay(s.home))
             if !s.visible { if s.adapt != nil { held.insert(s.home) }; continue }
             if let a = s.adapt { want[s.home] = .snap(a.size, a.room, a.scale) }
             else if s.nativeDesktop { native.insert(s.home) }
@@ -1350,7 +1369,6 @@ enum Dark {
                 if let d = s.display?.displayID, want[d] == nil, !native.contains(d) { want[d] = .retina }
             }
         }
-        let physical = physicalDisplays()
         var changed = Set<CGDirectDisplayID>()
         let virtual = { (d: CGDirectDisplayID) -> Bool in if case .snap = want[d] { return true }; return false }
         for (d, own) in fitted where want[d] == nil || virtual(d) {   // its own mode again (before it mirrors one)
@@ -1360,7 +1378,7 @@ enum Dark {
         }
         // Adaptive: exactly the window's size, a virtual display the monitor mirrors (none made: it stays as it is)
         var stand: [CGDirectDisplayID: CGDirectDisplayID] = [:]   // monitor → the virtual display standing in for it
-        for (d, w) in want where physical.contains(d) && virtual(d) {
+        for (d, w) in want where layout.screens.contains(d) && virtual(d) {
             guard case .snap(let size, let room, let scale) = w, let wh = virtualSize(for: size, within: room),
                   let v = Virtual.show(d, wh, retina: scale >= 2) else { continue }
             stand[d] = v.id
@@ -1372,7 +1390,7 @@ enum Dark {
         let now = CACurrentMediaTime()
         for (d, v) in Virtual.displays where stand[d] == nil {
             let since = held.contains(d) ? now : Virtual.unwantedSince[d] ?? now
-            if want[d] == nil, !native.contains(d), physical.contains(d), now - since < Virtual.linger {
+            if want[d] == nil, !native.contains(d), layout.screens.contains(d), now - since < Virtual.linger {
                 Virtual.unwantedSince[d] = since
                 stand[d] = v.display.displayID
             } else {
@@ -1380,7 +1398,8 @@ enum Dark {
             }
         }
         for s in sessions.values where s.desktop && !s.ended {
-            let id = stand[s.home] ?? s.home
+            let id = stand[s.home] ?? (usableDisplay(s.home) ? s.home : CGMainDisplayID())
+            guard id != 0 else { continue }
             if s.windowID != id { s.q.async { s.show(id) }; changed.insert(s.home) }
         }
         let same = { (a: CGDisplayMode, b: CGDisplayMode) in a.width == b.width && a.height == b.height && a.pixelWidth == b.pixelWidth }

@@ -1,5 +1,23 @@
 import Foundation
 
+/// Adaptive can replace macOS's only display on a headless Mac. Keep the original
+/// ID as a logical screen while its stand-in is main, even with nothing to mirror.
+public struct DesktopLayout {
+    public let main: UInt32
+    public let screens: Set<UInt32>
+    public init(main: UInt32, monitors: Set<UInt32>, virtual: [UInt32: UInt32]) {
+        let owner = virtual.first { $0.value == main }?.key
+        self.main = owner ?? main
+        screens = monitors.isEmpty && owner != nil ? [self.main] : monitors
+    }
+
+    /// After switching back to Native, macOS can give its replacement a new ID.
+    public func home(_ previous: UInt32, online: Bool) -> UInt32 {
+        if screens.contains(previous) || online || main == 0 { return previous }
+        return main
+    }
+}
+
 /// A display mode by its size in points and in pixels (HiDPI: twice the points).
 public struct ModeSize: Equatable {
     public let width: Int, height: Int, pixelWidth: Int

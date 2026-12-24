@@ -1,6 +1,30 @@
 import Foundation
 import Shared
 
+func testDesktopHandoff() throws {
+    // The Mac starts with a synthetic 1080p screen. As soon as Adaptive
+    // provides a real capture target, macOS removes its own screen.
+    let start = DesktopLayout(main: 88, monitors: [88], virtual: [:])
+    let screen = start.home(88, online: true)
+    let adaptive = DesktopLayout(main: 89, monitors: [], virtual: [screen: 89])
+    try expectEqual(adaptive.home(screen, online: false), 88)
+    try expectEqual(adaptive.screens, [88])
+    try expectEqual(adaptive.main, 88)  // another viewer should reuse the same display
+    let between = DesktopLayout(main: 0, monitors: [], virtual: [:])
+    try expectEqual(between.home(screen, online: false), 88)
+    let native = DesktopLayout(main: 90, monitors: [90], virtual: [:])
+    try expectEqual(native.home(screen, online: false), 90)
+    try expectEqual(native.screens, [90])
+
+    // Preserve other displays, including a Screen Sharing display which
+    // isn't eligible for Adaptive. Never keep a detached secondary as main.
+    let attached = DesktopLayout(main: 33, monitors: [3, 4], virtual: [3: 33, 5: 35])
+    try expectEqual(attached.home(4, online: true), 4)
+    try expectEqual(attached.home(7, online: true), 7)
+    try expectEqual(attached.home(5, online: false), 3)
+    try expectEqual(attached.screens, [3, 4])
+}
+
 /// The host's frame window: two in flight at first, more while acks come back unqueued and a frame was waiting
 /// (a long link), fewer once acks queue (a full link), and an old minimum round trip ages out after 10 s.
 func testFrameWindow() throws {
